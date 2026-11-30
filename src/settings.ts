@@ -1,5 +1,5 @@
-import { PluginSettingTab, type Notice, type SettingDefinitionItem } from 'obsidian';
-import { sponsorsSettingItems, redrawKeepFocus } from './license/github-obsidian';
+import { PluginSettingTab, type Notice, type SettingDefinitionItem, type Setting } from 'obsidian';
+import { sponsorsSettingItems, redrawKeepFocus, proNoticeKind, renderProValueCard } from './license/github-obsidian';
 import { helloSettingItems } from './hello/settings';
 import { EXTRA_LEAD, FOLDER_LEAD, PRO_UI, isPro, proNotice } from './pro';
 import type { FolderNoteMode, IconFormat, PlanOptions } from './mirror';
@@ -280,7 +280,7 @@ export class IconFrontmatterMirrorSettingTab extends PluginSettingTab {
 				],
 			},
 			// The Pro group comes after the settings of the plugin.
-			...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
+			{ name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'icon-frontmatter-mirror', surface: 'settings', detail: PRO_UI.proSummary }); } }, ...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
 		];
 	}
 
