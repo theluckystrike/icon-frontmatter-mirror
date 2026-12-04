@@ -1,7 +1,7 @@
 // The mirror engine: polls the Iconize data file, plans the wanted properties and writes them with
 // processFrontMatter. It never writes the Iconize data file.
 import { TFile, TFolder, normalizePath, type App } from 'obsidian';
-import { ICONIZE_ID, decide, findCaseTwin, holdRemovals, isEmptyValue, parseIconizeData, planWanted, removalAllowed, type IconEntry, type PathKind, type PlanOptions, type Plan, type Decision } from './mirror';
+import { ICONIZE_ID, decide, findCaseTwin, folderNotePath, holdRemovals, isEmptyValue, parseIconizeData, planWanted, removalAllowed, type IconEntry, type PathKind, type PlanOptions, type Plan, type Decision } from './mirror';
 
 /** Note path to property name to the value that the plugin last wrote. */
 export type Ledger = Record<string, Record<string, string>>;
@@ -144,6 +144,7 @@ export class MirrorEngine {
 				do {
 					this.again = false;
 					if (read) await this.read();
+					if (this.stopped) return;
 					await this.apply();
 					read = false;
 				} while (this.again && !this.stopped);
@@ -161,7 +162,8 @@ export class MirrorEngine {
 
 	private async checkEnabled(): Promise<void> {
 		try {
-			const list = JSON.parse(await this.host.app.vault.adapter.read(normalizePath(`${this.host.app.vault.configDir}/community-plugins.json`))) as unknown;
+			const raw = await this.host.app.vault.adapter.read(normalizePath(`${this.host.app.vault.configDir}/community-plugins.json`));
+			const list = JSON.parse(raw.replace(/^\uFEFF/, '')) as unknown;
 			this.status.iconizeEnabled = Array.isArray(list) ? list.includes(ICONIZE_ID) : null;
 		} catch {
 			this.status.iconizeEnabled = null;
@@ -221,8 +223,9 @@ export class MirrorEngine {
 			const kind = this.kindOf(path);
 			kinds[path] = kind;
 			if (kind === 'folder' && opts.folderNotes) {
-				const base = path.split('/').pop() ?? path;
-				for (const note of [`${path}/${base}.md`, `${path}/index.md`]) kinds[note] = this.kindOf(note);
+				for (const note of [folderNotePath(path, 'same-name'), folderNotePath(path, 'index')]) {
+					if (note) kinds[note] = this.kindOf(note);
+				}
 			}
 		}
 		return { ...planWanted(icons, kinds, opts), managed };
@@ -257,6 +260,7 @@ export class MirrorEngine {
 						await this.host.save();
 					}
 					await new Promise<void>((r) => window.setTimeout(r, 0));
+					if (this.stopped) return;
 				}
 				const file = app.vault.getFileByPath(path);
 				if (!file || file.extension !== 'md') continue;
@@ -384,7 +388,9 @@ export class MirrorEngine {
 
 	/** Applies the removals that the mass removal guard held. Only after the user confirms it. */
 	async applyHeldRemovals(): Promise<number> {
+		if (this.stopped) return 0;
 		await this.idle();
+		if (this.stopped) return 0;
 		this.allowMass = true;
 		await this.run(true);
 		this.allowMass = false;
@@ -396,13 +402,16 @@ export class MirrorEngine {
 	 * does not keep a stale copy. A value that the user changed stays. The next run writes the new name.
 	 */
 	async retireProperty(oldName: string): Promise<number> {
+		if (this.stopped || !oldName) return 0;
 		await this.idle();
+		if (this.stopped) return 0;
 		const ledger = this.host.ledger();
 		let removed = 0;
 		let n = 0;
 		for (const path of Object.keys(ledger)) {
 			if (this.stopped) break;
 			if (++n % CHUNK === 0) await new Promise<void>((r) => window.setTimeout(r, 0));
+			if (this.stopped) break;
 			const had = ledger[path];
 			if (!had || !(oldName in had)) continue;
 			const file = this.host.app.vault.getFileByPath(path);
@@ -417,11 +426,14 @@ export class MirrorEngine {
 
 	/** Replaces the values of the given conflicts with the Iconize values. Only after the user selects it. */
 	async resolveConflicts(conflicts: Conflict[]): Promise<number> {
+		if (this.stopped) return 0;
 		await this.idle();
+		if (this.stopped) return 0;
 		let done = 0;
 		const byPath = new Map<string, Conflict[]>();
 		for (const c of conflicts) byPath.set(c.path, [...(byPath.get(c.path) ?? []), c]);
 		for (const [path, list] of byPath) {
+			if (this.stopped) break;
 			const file = this.host.app.vault.getFileByPath(path);
 			if (!file) continue;
 			const want = Object.fromEntries(list.map((c) => [c.property, c.iconize]));
@@ -429,12 +441,13 @@ export class MirrorEngine {
 			done += r.written;
 		}
 		await this.host.save();
-		await this.run(false);
+		if (!this.stopped) await this.run(false);
 		return done;
 	}
 
 	/** Vault rename: the ledger follows the note, and a stale data file cannot remove its properties. */
 	renamed(path: string, oldPath: string): void {
+		if (this.stopped || !path || !oldPath) return;
 		const ledger = this.host.ledger();
 		this.renamedAt.set(path, Date.now());
 		const props = ledger[oldPath];
@@ -446,6 +459,7 @@ export class MirrorEngine {
 
 	/** Vault delete: drop the ledger entries of the note. */
 	deleted(path: string): void {
+		if (this.stopped || !path) return;
 		const ledger = this.host.ledger();
 		this.renamedAt.delete(path);
 		if (!ledger[path]) return;

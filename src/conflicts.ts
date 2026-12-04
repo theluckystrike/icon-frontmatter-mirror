@@ -36,10 +36,15 @@ export class ConflictModal extends Modal {
 		const use = row.createEl('button', { text: 'Replace with the icons from the data file', cls: 'mod-warning' });
 		use.addEventListener('click', () => {
 			use.disabled = true;
-			void this.resolve(this.conflicts).then((n) => {
-				new Notice(`Replaced ${n} values with the Iconize icons.`);
-				this.close();
-			});
+			void this.resolve(this.conflicts)
+				.then((n) => {
+					new Notice(`Replaced ${n} values with the Iconize icons.`);
+					this.close();
+				})
+				.catch(() => {
+					use.disabled = false;
+					new Notice('Could not replace conflicting icon values.');
+				});
 		});
 		const keep = row.createEl('button', { text: 'Keep the note values' });
 		keep.addEventListener('click', () => this.close());
@@ -69,7 +74,12 @@ export class ConfirmModal extends Modal {
 		const ok = row.createEl('button', { text: this.confirmText, cls: 'mod-warning' });
 		ok.addEventListener('click', () => {
 			ok.disabled = true;
-			void this.onConfirm().then(() => this.close());
+			void this.onConfirm()
+				.then(() => this.close())
+				.catch(() => {
+					ok.disabled = false;
+					new Notice('Could not apply held icon removals.');
+				});
 		});
 		row.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.close());
 	}

@@ -32,9 +32,10 @@ function nonEmpty(v: unknown): string | null {
  * iconColor. The key "settings" holds the Iconize settings and is never an icon.
  */
 export function parseIconizeData(text: string): ParseResult {
+	if (typeof text !== 'string') return { ok: false, error: 'not valid JSON' };
 	let data: unknown;
 	try {
-		data = JSON.parse(text);
+		data = JSON.parse(text.replace(/^\uFEFF/, ''));
 	} catch {
 		return { ok: false, error: 'not valid JSON' };
 	}
@@ -91,8 +92,10 @@ export type FolderNoteMode = 'same-name' | 'index';
 
 /** The folder note of a folder: Folder/Folder.md (same-name) or Folder/index.md (index). */
 export function folderNotePath(folder: string, mode: FolderNoteMode): string {
-	const base = folder.split('/').pop() ?? folder;
-	return mode === 'index' ? `${folder}/index.md` : `${folder}/${base}.md`;
+	const clean = folder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+	if (!clean) return mode === 'index' ? 'index.md' : '';
+	const base = clean.split('/').pop() ?? clean;
+	return mode === 'index' ? `${clean}/index.md` : `${clean}/${base}.md`;
 }
 
 export interface ExtraProperty {
@@ -184,8 +187,10 @@ export function decide(current: unknown, target: string | null, ledger: string |
  * A removal is safe only when the data file was written after the last rename of the note. Iconize moves its key
  * when it saves after the rename event, so an older read still lists the old path.
  */
-export function removalAllowed(dataMtime: number, renamedAt: number | undefined): boolean {
-	return renamedAt === undefined || dataMtime > renamedAt;
+export function removalAllowed(dataMtime: number, renamedAt: number | null | undefined): boolean {
+	if (renamedAt === undefined || renamedAt === null) return true;
+	if (!Number.isFinite(dataMtime) || !Number.isFinite(renamedAt)) return false;
+	return dataMtime > renamedAt;
 }
 
 /**
@@ -193,6 +198,7 @@ export function removalAllowed(dataMtime: number, renamedAt: number | undefined)
  * keys as two properties, so the plugin treats a case twin with a value as a conflict and never adds a second key.
  */
 export function findCaseTwin(keys: string[], prop: string): string | null {
+	if (!prop) return null;
 	const low = prop.toLowerCase();
 	return keys.find((k) => k !== prop && k.toLowerCase() === low) ?? null;
 }
@@ -214,6 +220,9 @@ export const EMPTY_HOLD_ABOVE = 3;
  * sees the removal at once.
  */
 export function holdRemovals(notes: number, icons: number, knownIcons: number | null, limit: number = REMOVAL_LIMIT): boolean {
-	if (notes === 0) return false;
-	return notes > limit || (icons === 0 && (knownIcons ?? 0) > EMPTY_HOLD_ABOVE);
+	if (!Number.isFinite(notes) || notes <= 0) return false;
+	const safeLimit = Number.isFinite(limit) && limit >= 0 ? limit : REMOVAL_LIMIT;
+	const safeKnown = knownIcons !== null && Number.isFinite(knownIcons) ? knownIcons : 0;
+	const safeIcons = Number.isFinite(icons) ? icons : 0;
+	return notes > safeLimit || (safeIcons === 0 && safeKnown > EMPTY_HOLD_ABOVE);
 }

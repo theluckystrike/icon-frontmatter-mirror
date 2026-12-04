@@ -15,14 +15,19 @@ interface SavedData extends Partial<IconFrontmatterMirrorSettings> {
 	ledger?: unknown;
 }
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** Keeps only string values of string-keyed objects, so a hand-edited data.json never breaks the ledger. */
 export function normalizeLedger(raw: unknown): Ledger {
 	const out: Ledger = {};
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
 	for (const [path, props] of Object.entries(raw as Record<string, unknown>)) {
+		if (!path || UNSAFE_KEYS.has(path)) continue;
 		if (!props || typeof props !== 'object' || Array.isArray(props)) continue;
 		const clean: Record<string, string> = {};
-		for (const [k, v] of Object.entries(props as Record<string, unknown>)) if (typeof v === 'string') clean[k] = v;
+		for (const [k, v] of Object.entries(props as Record<string, unknown>)) {
+			if (k && !UNSAFE_KEYS.has(k) && typeof v === 'string') clean[k] = v;
+		}
 		if (Object.keys(clean).length) out[path] = clean;
 	}
 	return out;
@@ -36,8 +41,10 @@ export default class IconFrontmatterMirrorPlugin extends Plugin {
 	engine: MirrorEngine | null = null;
 	private settingTab: IconFrontmatterMirrorSettingTab | null = null;
 	private pollId: number | null = null;
+	private unloaded = false;
 
 	async onload(): Promise<void> {
+		this.unloaded = false;
 		// First: "What's new" reads its state before the settings load (packages/hello). It does not wait.
 		setupHello(this, WHATS_NEW);
 		await this.loadSettings();
@@ -94,6 +101,7 @@ export default class IconFrontmatterMirrorPlugin extends Plugin {
 		);
 
 		this.app.workspace.onLayoutReady(() => {
+			if (this.unloaded) return;
 			void pro.refresh();
 			this.registerInterval(window.setInterval(() => void pro.refresh(), PRO_TICK_MS));
 			this.startPolling();
@@ -101,12 +109,21 @@ export default class IconFrontmatterMirrorPlugin extends Plugin {
 	}
 
 	onunload(): void {
+		this.unloaded = true;
+		if (this.pollId !== null) {
+			window.clearInterval(this.pollId);
+			this.pollId = null;
+		}
 		this.engine?.stop();
+		this.engine = null;
+		this.settingTab = null;
+		this.pro = null;
 		resetPro();
 	}
 
 	/** Vault events do not fire for files in the config folder, so the plugin polls the stat of the Iconize data file. */
 	private startPolling(): void {
+		if (this.unloaded) return;
 		if (this.pollId !== null) window.clearInterval(this.pollId);
 		this.pollId = this.registerInterval(window.setInterval(() => void this.engine?.tick(), this.settings.pollSeconds * 1000));
 		void this.engine?.tick();
